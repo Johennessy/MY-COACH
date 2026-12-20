@@ -308,7 +308,7 @@ function clearTaskDrag(commit=false){
  if(!d.active)return;
  d.ghost.remove();d.rows.forEach(r=>{r.classList.remove('drag-source','drag-target');});
  dragClickUntil=Date.now()+450;
- if(!commit||d.target===d.index)return;
+ if(!commit||!d.row.isConnected||d.target===d.index)return;
  const list=dailyTasks(day),a=list[d.index],b=list[d.target];
  if(!sameRank(a,b)||a.id!==d.id)return;
  const order=rankedTasks().map(t=>t.id),from=order.indexOf(a.id),to=order.indexOf(b.id);
@@ -316,15 +316,56 @@ function clearTaskDrag(commit=false){
  if(save({...state,routine:{...state.routine,taskOrder:order}}))render();
 }
 function beginTaskDrag(e){
- const row=e.target.closest('[data-drag-task]');if(!row||e.target.closest('button,input')||e.button!==0||day<0)return;
+ const row=e.target.closest('[data-drag-task][data-draggable]');
+ if(!row||e.target.closest('button,input')||e.button!==0||day<0)return;
  if(taskDrag)clearTaskDrag();
- const list=dailyTasks(day),index=list.findIndex(t=>t.id===row.dataset.dragTask);
- if(!sameRank(list[index],list[index-1])&&!sameRank(list[index],list[index+1]))return;
- const rows=[...row.parentElement.querySelectorAll('[data-drag-task]')],rect=row.getBoundingClientRect();
- const d={row,rows,index,target:index,id:row.dataset.dragTask,x:e.clientX,y:e.clientY,offset:e.clientY-rect.top,pointer:e.pointerId,active:false,touch:!!e.touch};taskDrag=d;
- d.timer=setTimeout(()=>{if(taskDrag!==d)return;d.active=true;d.ghost=row.cloneNode(true);d.ghost.removeAttribute('data-drag-task');d.ghost.classList.add('task-ghost');d.ghost.setAttribute('aria-hidden','true');Object.assign(d.ghost.style,{left:rect.left+'px',top:rect.top+'px',width:rect.width+'px'});document.body.append(d.ghost);row.classList.add('drag-source');if(!d.touch)try{row.setPointerCapture(d.pointer);}catch{}},350);
+
+ const rows=[...row.parentElement.querySelectorAll('[data-drag-task]')];
+ const index=rows.indexOf(row);
+ const d={row,rows,index,target:index,id:row.dataset.dragTask,x:e.clientX,y:e.clientY,
+  offset:e.clientY-row.getBoundingClientRect().top,pointer:e.pointerId,active:false,touch:!!e.touch};
+ taskDrag=d;
+ if(d.touch)d.timer=setTimeout(()=>startTaskDrag(d),350);
 }
-function moveTaskDrag(e){const d=taskDrag;if(!d||e.pointerId!==d.pointer)return;if(!d.active){if(Math.hypot(e.clientX-d.x,e.clientY-d.y)>10)clearTaskDrag();return;}e.preventDefault();d.ghost.style.top=(e.clientY-d.offset)+'px';const list=dailyTasks(day);let target=d.index,best=Infinity;d.rows.forEach((row,i)=>{if(i!==d.index&&!sameRank(list[d.index],list[i]))return;const r=row.getBoundingClientRect(),dist=Math.abs(e.clientY-(r.top+r.height/2));if(dist<best){best=dist;target=i;}});d.target=target;d.rows.forEach((r,i)=>r.classList.toggle('drag-target',i===target&&i!==d.index));}
+function startTaskDrag(d){
+ if(taskDrag!==d||!d.row.isConnected)return;
+ const rect=d.row.getBoundingClientRect();
+ d.active=true;
+ d.ghost=d.row.cloneNode(true);
+ d.ghost.removeAttribute('data-drag-task');
+ d.ghost.classList.add('task-ghost');
+ d.ghost.setAttribute('aria-hidden','true');
+ Object.assign(d.ghost.style,{left:rect.left+'px',top:rect.top+'px',width:rect.width+'px'});
+ document.body.append(d.ghost);
+ d.row.classList.add('drag-source');
+ if(!d.touch)try{d.row.setPointerCapture(d.pointer);}catch{}
+}
+function moveTaskDrag(e){
+ const d=taskDrag;
+ if(!d||e.pointerId!==d.pointer)return;
+ if(!d.row.isConnected){clearTaskDrag();return;}
+ if(!d.active){
+  const distance=Math.hypot(e.clientX-d.x,e.clientY-d.y);
+  if(d.touch){
+   if(distance>10)clearTaskDrag();
+   return;
+  }
+  if(distance<5)return;
+  startTaskDrag(d);
+ }
+ e.preventDefault();
+ d.ghost.style.top=(e.clientY-d.offset)+'px';
+ const list=dailyTasks(day);
+ let target=d.index,best=Infinity;
+ d.rows.forEach((row,i)=>{
+  if(i!==d.index&&!sameRank(list[d.index],list[i]))return;
+  const r=row.getBoundingClientRect();
+  const dist=Math.abs(e.clientY-(r.top+r.height/2));
+  if(dist<best){best=dist;target=i;}
+ });
+ d.target=target;
+ d.rows.forEach((row,i)=>row.classList.toggle('drag-target',i===target&&i!==d.index));
+}
 window.addEventListener('pointerup',e=>{if(!taskDrag?.touch&&taskDrag?.pointer===e.pointerId)clearTaskDrag(true);});
 window.addEventListener('pointercancel',e=>{if(taskDrag?.pointer===e.pointerId)clearTaskDrag();});
 app.addEventListener('pointerdown',e=>{if(e.pointerType!=='touch')beginTaskDrag(e);});
