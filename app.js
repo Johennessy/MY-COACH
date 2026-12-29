@@ -262,6 +262,34 @@ app.addEventListener('pointermove',e=>{if(sportTarget&&Math.hypot(e.clientX-spor
 window.addEventListener('pointerup',cancelSportHold);window.addEventListener('pointercancel',cancelSportHold);
 app.addEventListener('contextmenu',e=>{const el=e.target.closest('[data-daily-sport]');if(el){e.preventDefault();cancelSportHold();editDailySport(el.dataset.dailySport);}});
 app.addEventListener('click',e=>{if(e.target.closest('[data-add-daily-sport]'))editDailySport(null);});
+// Move overdue secondary tasks to the current local calendar day.
+function carrySecondary(secondary, today) {
+ const next={...secondary};
+ const past=Object.keys(next).filter(k=>/^\d+$/.test(k)&&Number(k)<today&&Array.isArray(next[k])).sort((a,b)=>Number(a)-Number(b));
+ const current=Array.isArray(next[today])?next[today]:[];
+ const ids=new Set(current.map(t=>t.id)), moved=[];
+ let changed=false;
+ for(const k of past){
+  const open=next[k].filter(t=>t&&!t.done);
+  if(!open.length)continue;
+  changed=true;
+  next[k]=next[k].filter(t=>!t||t.done);
+  for(const t of open)if(!ids.has(t.id)){ids.add(t.id);moved.push(t);}
+ }
+ if(!changed)return null;
+ next[today]=[...moved,...current];
+ return next;
+}
+let displayedDay=dayNumber(0);
+function refreshCalendarDay(){
+ const today=dayNumber(0),changed=today!==displayedDay;
+ displayedDay=today;
+ if(changed&&['today','training','food'].includes(page)){day=0;windowStart=0;}
+ const secondary=carrySecondary(state.routine.secondary||{},today);
+ if(secondary)save({...state,routine:{...state.routine,secondary}});
+ return changed||!!secondary;
+}
+function checkCalendarDay(){if(refreshCalendarDay())render();}
 function secondaryTasks(index){const a=state.routine.secondary?.[dayNumber(index)];return Array.isArray(a)?a:[];}
 function selectedMenu(index){return state.routine.dailyMenus?.[dayNumber(index)]||[];}
 function dayProgress(index){const n=dayNumber(index),session=scheduled(index),tasks=dailyTasks(index);const meals=selectedMenu(index);const d=new Date();d.setDate(d.getDate()+index);const slot=((todayIndex()+index)%7+7)%7;const ids=meals.flatMap((meal,i)=>meal.trim()?['routine:meal-'+n+'-'+i]:[]);if(state.routine.foodExtra?.trim())ids.push(monday(d)+':s'+slot);ids.push(...dailySessions(index).map(s=>'routine:'+s.id));const secondary=secondaryTasks(index);const done=tasks.filter(t=>t.done).length+ids.filter(id=>state.checks[id]).length+secondary.filter(t=>t.done).length;return {done,total:tasks.length+ids.length+secondary.length};}
@@ -419,6 +447,7 @@ function settings() {
 }
 
 function render() {
+  refreshCalendarDay();
   if (page === 'home') app.innerHTML = home();
   else if (['today', 'training', 'food'].includes(page)) app.innerHTML = week();
   else if (page === 'routine') app.innerHTML = routinePage();
@@ -768,6 +797,10 @@ installButton.addEventListener('click', async () => {
 window.addEventListener('appinstalled', () => { installButton.hidden = true; });
 
 render();
+setInterval(checkCalendarDay, 1000);
+window.addEventListener('focus', checkCalendarDay);
+window.addEventListener('pageshow', checkCalendarDay);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkCalendarDay();});
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('./sw.js')
     .catch(() => { status.textContent = 'Offline-Funktion konnte nicht eingerichtet werden.'; });
